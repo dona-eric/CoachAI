@@ -1,6 +1,8 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { Moon, AlertTriangle, Heart, CheckCircle, ChevronDown, ChevronUp } from 'lucide-react';
+import { api } from '@/lib/client-api';
+import type { WorkoutStats } from '@/lib/types';
 
 const stretches = [
   { name: 'Étirement des ischio-jambiers', emoji: '🦵', duration: '30 sec / jambe', muscles: 'Ischio-jambiers, mollets' },
@@ -66,16 +68,16 @@ export default function RecuperationPage() {
   const [last7sessions, setLast7sessions] = useState(0);
 
   useEffect(() => {
-    fetch('/api/workouts/stats').then(res => res.json()).then(data => {
-      if (data.recentSessions) {
-        const count = data.recentSessions.filter((s: any) => {
-          const d = new Date(s.date);
-          const diff = (Date.now() - d.getTime()) / (1000 * 60 * 60 * 24);
+    api<WorkoutStats>('/workouts/stats')
+      .then(stats => {
+        const now = Date.now();
+        const count = stats.recentSessions.filter(session => {
+          const diff = (now - new Date(session.date).getTime()) / (1000 * 60 * 60 * 24);
           return diff <= 7;
         }).length;
         setLast7sessions(count);
-      }
-    });
+      })
+      .catch(error => console.error('[RECOVERY] Failed to load workout stats:', error));
   }, []);
 
   // Simple score calc: based on last 7 days activity + sleep

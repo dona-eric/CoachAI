@@ -1,5 +1,18 @@
-import Link from 'next/link';
 import { Bot, MessageSquare, Zap, ChevronRight } from 'lucide-react';
+import { getOnboardedProfile, serverApi } from '@/lib/server-api';
+import type { UserTrainingPlan, WorkoutStats } from '@/lib/types';
+
+const goalLabel: Record<string, string> = {
+  'perte-de-poids': '🔥 Perte de poids',
+  'prise-de-masse': '💪 Prise de masse',
+  'endurance':      '🏃 Endurance',
+  'sante':          '❤️ Santé générale',
+};
+const levelLabel: Record<string, string> = {
+  debutant:      'Débutant',
+  intermediaire: 'Intermédiaire',
+  avance:        'Avancé',
+};
 
 const quickQuestions = [
   'Comment progresser en pompes ?',
@@ -10,12 +23,37 @@ const quickQuestions = [
   'Comment éviter le surentraînement ?',
 ];
 
-export default function CoachingPage() {
+export default async function CoachingPage() {
+  const profile = await getOnboardedProfile();
+  const [stats, plans] = await Promise.all([
+    serverApi<WorkoutStats>('/workouts/stats'),
+    serverApi<UserTrainingPlan[]>('/training-plans'),
+  ]);
+
+  const activePlan = plans.find(plan => plan.id === profile.activePlanId) ?? plans[0];
+  const lastSession = stats.recentSessions[0];
+  const profileSummary = [
+    levelLabel[profile.level],
+    profile.age ? `${profile.age} ans` : null,
+    profile.weight ? `${profile.weight} kg` : null,
+  ].filter(Boolean).join(', ');
+  const lastSessionSummary = lastSession
+    ? `${new Date(lastSession.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} · ${lastSession.duration} min · ${lastSession.calories} kcal`
+    : 'Aucune séance pour le moment';
+
+  const context = [
+    ['Profil', profileSummary || '—'],
+    ['Objectif', goalLabel[profile.goal] ?? '—'],
+    ['Plan actif', activePlan?.name ?? 'Aucun plan actif'],
+    ['Série', `🔥 ${stats.streak} jour${stats.streak > 1 ? 's' : ''}`],
+    ['Dernière séance', lastSessionSummary],
+  ];
+
   return (
     <div>
       <div className="page-header">
         <h1 className="page-title">🤖 Coaching IA</h1>
-        <p className="page-subtitle">Votre coach personnel disponible 24h/24 — posez n&apos;importe quelle question.</p>
+        <p className="page-subtitle">Bientôt : un coach qui répond à vos questions à partir de vos données d&apos;entraînement.</p>
       </div>
 
       <div className="page-body">
@@ -37,9 +75,9 @@ export default function CoachingPage() {
               </div>
               <div>
                 <div style={{ fontWeight: 700 }}>Coach IA</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: 'var(--primary)' }}>
-                  <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--primary)' }} />
-                  En ligne · Répond en quelques secondes
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                  <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--text-muted)' }} />
+                  Bientôt disponible
                 </div>
               </div>
             </div>
@@ -47,7 +85,7 @@ export default function CoachingPage() {
             {/* Messages */}
             <div style={{ flex: 1, overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div style={{ margin: 'auto', maxWidth: 420, textAlign: 'center', color: 'var(--text-muted)', lineHeight: 1.6 }}>
-                Le coaching sera disponible lorsque le service IA sera connecté à vos données réelles.
+                Le coach IA n&apos;est pas encore disponible. Il utilisera les informations ci-contre pour personnaliser ses réponses.
               </div>
             </div>
 
@@ -56,15 +94,17 @@ export default function CoachingPage() {
               <div style={{ display: 'flex', gap: 10 }}>
                 <input
                   className="input"
-                  placeholder="Posez votre question au coach..."
+                  placeholder="Bientôt disponible"
+                  aria-label="Question au coach (bientôt disponible)"
                   style={{ flex: 1 }}
+                  disabled
                 />
-                <button className="btn btn-primary" style={{ flexShrink: 0 }}>
+                <button className="btn btn-primary" style={{ flexShrink: 0 }} disabled>
                   <Zap size={16} /> Envoyer
                 </button>
               </div>
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 8, textAlign: 'center' }}>
-                🔒 L&apos;IA Groq sera intégrée prochainement · Pour l&apos;instant : interface de démonstration
+                🔒 Fonctionnalité en préparation
               </div>
             </div>
           </div>
@@ -78,10 +118,10 @@ export default function CoachingPage() {
               </h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {quickQuestions.map(q => (
-                  <button key={q} style={{
+                  <button key={q} disabled style={{
                     padding: '10px 12px', background: 'var(--bg-elevated)',
                     border: '1px solid var(--border)', borderRadius: 8,
-                    cursor: 'pointer', textAlign: 'left', fontSize: '0.8rem',
+                    cursor: 'not-allowed', textAlign: 'left', fontSize: '0.8rem',
                     color: 'var(--text-secondary)', transition: 'all 0.15s',
                     display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6,
                   }}>
@@ -96,33 +136,21 @@ export default function CoachingPage() {
             <div className="card" style={{ padding: 20 }}>
               <h3 style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: 12 }}>📋 Contexte partagé</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                {[
-                  ['Profil', 'Intermédiaire, 27 ans, 75kg'],
-                  ['Objectif', '🔥 Perte de poids'],
-                  ['Plan actif', 'Disponible après création de votre plan'],
-                  ['Streak', '🔥 7 jours'],
-                  ['Dernière séance', 'Hier · 45 min · 280 kcal'],
-                ].map(([l, v]) => (
-                  <div key={l} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
+                {context.map(([l, v]) => (
+                  <div key={l} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
                     <span style={{ fontWeight: 600 }}>{l}</span>
-                    <span>{v}</span>
+                    <span style={{ textAlign: 'right' }}>{v}</span>
                   </div>
                 ))}
               </div>
               <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 10, lineHeight: 1.4 }}>
-                Le coach IA utilise ces informations pour des réponses personnalisées.
+                Le coach IA utilisera ces informations pour personnaliser ses réponses.
               </p>
             </div>
           </div>
         </div>
       </div>
 
-      <style>{`
-        @keyframes bounce {
-          0%, 60%, 100% { transform: translateY(0); }
-          30% { transform: translateY(-6px); }
-        }
-      `}</style>
     </div>
   );
 }

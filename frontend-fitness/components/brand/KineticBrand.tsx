@@ -1,4 +1,5 @@
 import logo from '@/app/assets/final_version.jpg';
+import Image from 'next/image';
 
 export default function KineticBrand({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
   const sizes = {
@@ -10,11 +11,10 @@ export default function KineticBrand({ size = 'md' }: { size?: 'sm' | 'md' | 'lg
 
   return (
     <span style={{ display: 'inline-flex', width: current.width, flexShrink: 0 }}>
-      <img
-        src={logo.src}
+      <Image
+        src={logo}
         alt="KINETIC METHOD"
-        width={logo.width}
-        height={logo.height}
+        sizes={`${current.width}px`}
         style={{ display: 'block', width: '100%', height: 'auto' }}
       />
     </span>

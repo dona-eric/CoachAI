@@ -1,13 +1,14 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { Droplets, Plus, Minus, Search, Flame, Beef, Wheat, Droplet } from 'lucide-react';
-import { calculateTDEE } from '@/lib/data/nutrition';
-import type { Food } from '@/lib/data/nutrition';
+import { api, errorMessage } from '@/lib/client-api';
+import { calculateTDEE } from '@/lib/nutrition';
+import type { Food, MealCreate, MealEntry, MealType, NutritionDay, UserProfile } from '@/lib/types';
 
 function MacroDonut({ protein, carbs, fat }: { protein: number; carbs: number; fat: number }) {
   const total = protein * 4 + carbs * 4 + fat * 9;
   if (total === 0) return (
-    <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Aucune donnée aujourd'hui</div>
+    <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Aucune donnée aujourd&apos;hui</div>
   );
   const pP = (protein * 4 / total) * 100;
   const pC = (carbs * 4 / total) * 100;
@@ -35,7 +36,7 @@ function MacroDonut({ protein, carbs, fat }: { protein: number; carbs: number; f
           return el;
         })}
         <text x={cx} y={cy - 6} textAnchor="middle" fill="var(--text-primary)" fontSize="15" fontWeight="800">{Math.round(total)} kcal</text>
-        <text x={cx} y={cy + 10} textAnchor="middle" fill="var(--text-muted)" fontSize="9">aujourd'hui</text>
+        <text x={cx} y={cy + 10} textAnchor="middle" fill="var(--text-muted)" fontSize="9">aujourd&apos;hui</text>
       </svg>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
         {[['#10b981','Prot.', `${Math.round(protein)}g`], ['#3b82f6','Gluc.', `${Math.round(carbs)}g`], ['#f59e0b','Lip.', `${Math.round(fat)}g`]].map(([c, l, v]) => (
@@ -50,96 +51,111 @@ function MacroDonut({ protein, carbs, fat }: { protein: number; carbs: number; f
   );
 }
 
+type FoodResults = { query: string; foods: Food[]; error: string };
+
 export default function NutritionPage() {
-  const [profile, setProfile] = useState<any>(null);
-  const [meals, setMeals] = useState<any[]>([]);
-  const [availableFoods, setAvailableFoods] = useState<Food[]>([]);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [meals, setMeals] = useState<MealEntry[]>([]);
+  const [foodResults, setFoodResults] = useState<FoodResults>({ query: '', foods: [], error: '' });
   const [water, setWater] = useState(0);
   const [loading, setLoading] = useState(true);
-  
-  const [activeTab, setActiveTab] = useState<'matin' | 'midi' | 'soir' | 'collation'>('midi');
+  const [actionError, setActionError] = useState('');
+
+  const [activeTab, setActiveTab] = useState<MealType>('midi');
   const [search, setSearch] = useState('');
   const [isAdding, setIsAdding] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(100);
 
-  useEffect(() => {
-    const query = search.trim();
-    if (query.length < 2) {
-      setAvailableFoods([]);
-      return;
-    }
+  const query = search.trim();
 
+  useEffect(() => {
+    if (query.length < 2) return;
+    const controller = new AbortController();
     const timeout = window.setTimeout(() => {
-      fetch(`/api/nutrition/foods?search=${encodeURIComponent(query)}`)
-        .then(response => response.json() as Promise<{ foods: Food[] }>)
-        .then(data => setAvailableFoods(data.foods))
-        .catch(error => console.error('[NUTRITION] Failed to search foods:', error));
+      api<{ foods: Food[] }>(`/nutrition/foods?search=${encodeURIComponent(query)}`, { signal: controller.signal })
+        .then(data => setFoodResults({ query, foods: data.foods, error: '' }))
+        .catch(error => {
+          if (controller.signal.aborted) return;
+          setFoodResults({ query, foods: [], error: errorMessage(error, 'Recherche indisponible pour le moment.') });
+        });
     }, 250);
 
-    return () => window.clearTimeout(timeout);
-  }, [search]);
-
-  const fetchNutrition = async () => {
-    try {
-      const res = await fetch('/api/nutrition');
-      if (res.ok) {
-        const data = await res.json();
-        setMeals(data.meals || []);
-        setWater(data.water || 0);
-      }
-    } catch (e) {
-      console.error("Error fetching nutrition", e);
-    }
-  };
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [query]);
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/user/profile').then(r => r.json()),
-      fetchNutrition()
-    ]).then(([prof]) => {
-      if (!prof.error) setProfile(prof);
-      setLoading(false);
-    }).catch(() => setLoading(false));
+      // Sans profil complet, la page reste utilisable mais sans objectifs caloriques.
+      api<UserProfile>('/users/me/profile').catch(() => null),
+      api<NutritionDay>('/nutrition'),
+    ])
+      .then(([loadedProfile, day]) => {
+        setProfile(loadedProfile);
+        setMeals(day.meals);
+        setWater(day.water);
+      })
+      .catch(error => setActionError(errorMessage(error, 'Impossible de charger votre journal du jour.')))
+      .finally(() => setLoading(false));
   }, []);
 
+  const reloadDay = async () => {
+    const day = await api<NutritionDay>('/nutrition');
+    setMeals(day.meals);
+    setWater(day.water);
+  };
+
   const addWater = async (amount: number) => {
-    const newWater = Math.max(0, water + amount);
-    setWater(newWater);
-    await fetch('/api/nutrition/water', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount: newWater }),
-    });
+    const previous = water;
+    const next = Math.max(0, previous + amount);
+    setWater(next);
+    setActionError('');
+    try {
+      await api('/nutrition/water', { method: 'PUT', body: { amount: next } });
+    } catch (error) {
+      setWater(previous);
+      setActionError(errorMessage(error, "L'hydratation n'a pas pu être enregistrée."));
+    }
   };
 
   const addFood = async (food: Food) => {
     setIsAdding(food.id);
+    setActionError('');
     const ratio = quantity / 100;
-    await fetch('/api/nutrition', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        meal: activeTab,
-        foodName: food.name,
-        emoji: food.emoji,
-        quantity,
-        ingredientId: food.id,
-        ingredientUuid: food.uuid,
-        sourceName: food.sourceName,
-        brand: food.brand,
-        calories: Math.round(food.calories * ratio),
-        protein: Number((food.protein * ratio).toFixed(2)),
-        carbs: Number((food.carbs * ratio).toFixed(2)),
-        fat: Number((food.fat * ratio).toFixed(2)),
-      }),
-    });
-    await fetchNutrition();
-    setIsAdding(null);
+    const meal: MealCreate = {
+      meal: activeTab,
+      foodName: food.name,
+      emoji: food.emoji,
+      quantity,
+      ingredientId: food.id,
+      ingredientUuid: food.uuid,
+      sourceName: food.sourceName,
+      brand: food.brand,
+      calories: Math.round(food.calories * ratio),
+      protein: Number((food.protein * ratio).toFixed(2)),
+      carbs: Number((food.carbs * ratio).toFixed(2)),
+      fat: Number((food.fat * ratio).toFixed(2)),
+    };
+    try {
+      await api('/nutrition/meals', { method: 'POST', body: meal });
+      await reloadDay();
+    } catch (error) {
+      setActionError(errorMessage(error, "L'aliment n'a pas pu être ajouté."));
+    } finally {
+      setIsAdding(null);
+    }
   };
 
   const removeFood = async (id: string) => {
-    await fetch(`/api/nutrition?id=${id}`, { method: 'DELETE' });
-    await fetchNutrition();
+    setActionError('');
+    try {
+      await api(`/nutrition/meals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await reloadDay();
+    } catch (error) {
+      setActionError(errorMessage(error, "Le repas n'a pas pu être supprimé."));
+    }
   };
 
   if (loading) {
@@ -156,9 +172,9 @@ export default function NutritionPage() {
   }
 
   // Calcul TDEE
-  const weight = Number(profile?.weight ?? 0);
-  const height = Number(profile?.height ?? 0);
-  const age = Number(profile?.age ?? 0);
+  const weight = profile?.weight ?? 0;
+  const height = profile?.height ?? 0;
+  const age = profile?.age ?? 0;
   const hasNutritionProfile = weight > 0 && height > 0 && age > 0;
   const targetCalories = hasNutritionProfile ? calculateTDEE(weight, height, age, true, 1.55) : 0;
   const targetProtein = hasNutritionProfile ? Math.round(weight * 2) : 0;
@@ -177,9 +193,9 @@ export default function NutritionPage() {
   const mealsByType = (type: typeof activeTab) => meals.filter(m => m.meal === type);
   const waterPct = Math.min((water / waterGoal) * 100, 100);
 
-  const filteredFoods = availableFoods.filter(f =>
-    f.name.toLowerCase().includes(search.toLowerCase())
-  ).slice(0, 6);
+  // Les résultats d'une recherche précédente ne s'affichent pas pour la saisie en cours.
+  const currentResults = query.length >= 2 && foodResults.query === query ? foodResults : null;
+  const filteredFoods = currentResults?.foods.slice(0, 6) ?? [];
 
   return (
     <div>
@@ -189,6 +205,12 @@ export default function NutritionPage() {
       </div>
 
       <div className="page-body">
+        {actionError && (
+          <div role="alert" className="card" style={{ padding: '12px 16px', marginBottom: 16, color: '#ef4444', fontSize: '0.85rem' }}>
+            {actionError}
+          </div>
+        )}
+
         {/* Top row */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 220px', gap: 16, marginBottom: 24 }}>
           {/* Calories progress */}
@@ -210,7 +232,7 @@ export default function NutritionPage() {
                 <div key={l as string} style={{ flex: 1 }}>
                   <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginBottom: 3 }}>{l}</div>
                   <div style={{ height: 3, background: 'var(--bg-elevated)', borderRadius: 99, overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${Math.min(((v as number) / (t as number)) * 100, 100)}%`, background: c as string, borderRadius: 99 }} />
+                    <div style={{ height: '100%', width: `${(t as number) > 0 ? Math.min(((v as number) / (t as number)) * 100, 100) : 0}%`, background: c as string, borderRadius: 99 }} />
                   </div>
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, marginTop: 2 }}>{v}{u}</div>
                 </div>
@@ -305,6 +327,9 @@ export default function NutritionPage() {
                 Quantité (g)
                 <input className="input" type="number" min="1" step="1" value={quantity} onChange={event => setQuantity(Math.max(1, Number(event.target.value) || 1))} />
               </label>
+              {currentResults?.error && (
+                <div role="alert" style={{ fontSize: '0.78rem', color: '#ef4444', marginBottom: 8 }}>{currentResults.error}</div>
+              )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {filteredFoods.map(f => (
                   <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'var(--bg-elevated)', borderRadius: 8 }}>

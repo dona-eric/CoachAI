@@ -1,11 +1,7 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { Clock, Users, Target, ChevronRight, Calendar, CheckCircle } from 'lucide-react';
-import { auth } from '@/auth';
-import { getDb } from '@/lib/mongodb';
-import { getWgerExercises } from '@/lib/wger';
-import { generateTrainingPlan } from '@/lib/training-plans';
-import type { UserProfile, UserTrainingPlan } from '@/lib/types';
+import { getOnboardedProfile, serverApi } from '@/lib/server-api';
+import type { UserTrainingPlan } from '@/lib/types';
 
 const goalLabel: Record<string, string> = {
   'perte-de-poids': '🔥 Perte de poids',
@@ -30,35 +26,10 @@ const eqLabel: Record<string, string> = {
 };
 
 export default async function EntrainementPage() {
-  const session = await auth();
-  if (!session?.user) redirect('/auth/login');
+  const profile = await getOnboardedProfile();
 
-  const userId = session.user.id;
-  const db = await getDb();
-  
-  const profile = await db.collection<UserProfile>("userProfiles").findOne({ userId });
-  if (!profile || !profile.onboardingDone) {
-    redirect('/onboarding');
-  }
-
-  let plans: UserTrainingPlan[] = await db.collection<UserTrainingPlan>("trainingPlans")
-    .find({ userId, status: "active" })
-    .sort({ updatedAt: -1 })
-    .toArray() as unknown as UserTrainingPlan[];
-
-  if (plans.length === 0) {
-    const cachedExercises = await db.collection("wgerExercises").find({}).toArray();
-    const exercises = cachedExercises.length > 0
-      ? cachedExercises as unknown as Awaited<ReturnType<typeof getWgerExercises>>
-      : await getWgerExercises();
-    const generatedPlan = generateTrainingPlan(userId, profile, exercises);
-    await db.collection<UserTrainingPlan>("trainingPlans").insertOne(generatedPlan);
-    await db.collection("userProfiles").updateOne(
-      { userId },
-      { $set: { activePlanId: generatedPlan.id, updatedAt: new Date() } },
-    );
-    plans = [generatedPlan];
-  }
+  // L'API génère un premier plan si l'utilisateur n'en a encore aucun.
+  const plans = await serverApi<UserTrainingPlan[]>('/training-plans?ensure=true');
 
   const activePlanId = profile.activePlanId ?? plans[0]?.id;
   const activePlan = plans.find(plan => plan.id === activePlanId) ?? plans[0];

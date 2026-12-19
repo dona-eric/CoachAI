@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { ExerciseProgressPoint } from '@/lib/types';
+import { api } from '@/lib/client-api';
+import type { ExerciseProgress } from '@/lib/types';
 
 interface ExerciseSummary {
   exerciseId: string;
@@ -12,36 +13,28 @@ interface ExerciseSummary {
   bestReps: number;
 }
 
-interface ProgressResponse {
-  exercises: Array<ExerciseSummary & { points: ExerciseProgressPoint[] }>;
-}
+/** Résultat d'un chargement, rattaché à l'exercice demandé pour ignorer les réponses périmées. */
+type LoadedDetail = { exerciseId: string; detail: ExerciseProgress | null };
 
 export default function ExerciseProgressExplorer({ exercises }: { exercises: ExerciseSummary[] }) {
   const [selectedId, setSelectedId] = useState(exercises[0]?.exerciseId ?? '');
-  const [detail, setDetail] = useState<ProgressResponse['exercises'][number] | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState<LoadedDetail | null>(null);
 
   useEffect(() => {
-    if (!selectedId) {
-      setDetail(null);
-      return;
-    }
+    if (!selectedId) return;
     const controller = new AbortController();
-    setLoading(true);
-    fetch(`/api/workouts/progress?exerciseId=${encodeURIComponent(selectedId)}`, { signal: controller.signal })
-      .then(response => {
-        if (!response.ok) throw new Error('Impossible de charger la progression');
-        return response.json() as Promise<ProgressResponse>;
-      })
-      .then(data => setDetail(data.exercises[0] ?? null))
+    api<{ exercises: ExerciseProgress[] }>(`/workouts/progress?exerciseId=${encodeURIComponent(selectedId)}`, { signal: controller.signal })
+      .then(data => setLoaded({ exerciseId: selectedId, detail: data.exercises[0] ?? null }))
       .catch(error => {
-        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (controller.signal.aborted) return;
         console.error('[PERFORMANCE] Failed to load exercise progress:', error);
-        setDetail(null);
-      })
-      .finally(() => setLoading(false));
+        setLoaded({ exerciseId: selectedId, detail: null });
+      });
     return () => controller.abort();
   }, [selectedId]);
+
+  const loading = Boolean(selectedId) && loaded?.exerciseId !== selectedId;
+  const detail = loaded?.exerciseId === selectedId ? loaded.detail : null;
 
   return (
     <div className="card" style={{ padding: 24, marginBottom: 20 }}>
@@ -66,7 +59,7 @@ export default function ExerciseProgressExplorer({ exercises }: { exercises: Exe
               ['Séances', detail.sessions],
               ['Meilleure charge', detail.bestWeight > 0 ? `${detail.bestWeight} kg` : 'Poids du corps'],
               ['Meilleures répétitions', detail.bestReps],
-              ['Volume total', detail.totalVolume > 0 ? `${Math.round(detail.totalVolume).toLocaleString('fr')} kg` : '—'],
+              ['Volume total', detail.totalVolume > 0 ? `${Math.round(detail.totalVolume).toLocaleString('fr-FR')} kg` : '—'],
             ].map(([label, value]) => (
               <div key={String(label)} className="stat-card">
                 <div className="stat-label">{label}</div>
@@ -93,7 +86,7 @@ export default function ExerciseProgressExplorer({ exercises }: { exercises: Exe
                     <td style={{ padding: '11px 8px' }}>{point.reps || '—'}</td>
                     <td style={{ padding: '11px 8px' }}>{point.bestWeight > 0 ? `${point.bestWeight} kg` : 'Poids du corps'}</td>
                     <td style={{ padding: '11px 8px', textAlign: 'right', color: 'var(--primary)', fontWeight: 700 }}>
-                      {point.volume > 0 ? `${Math.round(point.volume).toLocaleString('fr')} kg` : '—'}
+                      {point.volume > 0 ? `${Math.round(point.volume).toLocaleString('fr-FR')} kg` : '—'}
                     </td>
                   </tr>
                 ))}

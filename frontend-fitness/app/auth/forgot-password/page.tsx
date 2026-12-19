@@ -2,22 +2,26 @@
 
 import { FormEvent, useState } from 'react';
 import Link from 'next/link';
+import { api, errorMessage } from '@/lib/client-api';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setLoading(true);
-    await fetch('/api/auth/forgot-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
-    setLoading(false);
-    setSent(true);
+    setError('');
+    try {
+      await api('/auth/forgot-password', { method: 'POST', body: { email } });
+      setSent(true);
+    } catch (submitError) {
+      setError(errorMessage(submitError, "La demande n'a pas pu être envoyée. Réessayez plus tard."));
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -30,6 +34,7 @@ export default function ForgotPasswordPage() {
         <p style={{ color: 'var(--primary)', marginBottom: 20 }}>Vérifiez votre boîte mail pour continuer.</p>
       ) : (
         <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {error && <p role="alert" style={{ color: '#ef4444' }}>{error}</p>}
           <input className="input" type="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="vous@example.com" />
           <button className="btn btn-primary" disabled={loading}>{loading ? 'Envoi...' : 'Recevoir le lien'}</button>
         </form>

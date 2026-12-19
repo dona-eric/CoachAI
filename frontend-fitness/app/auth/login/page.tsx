@@ -7,10 +7,21 @@ import Link from 'next/link';
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowRight } from 'lucide-react';
 import KineticBrand from '@/components/brand/KineticBrand';
 
+const SIGN_IN_ERRORS: Record<string, string> = {
+  email_not_verified: 'Veuillez vérifier votre email avant de vous connecter.',
+  api_unavailable: 'Le service est momentanément indisponible. Réessayez dans quelques instants.',
+};
+
+/** N'accepte qu'un chemin interne, pour ne jamais rediriger vers un autre site après connexion. */
+function safeCallbackUrl(value: string | null): string {
+  return value && value.startsWith('/') && !value.startsWith('//') ? value : '/dashboard';
+}
+
 export default function LoginPage() {
   const router       = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl  = searchParams.get('callbackUrl') || '/dashboard';
+  const callbackUrl  = safeCallbackUrl(searchParams.get('callbackUrl'));
+  const resetDone    = searchParams.get('reset') === 'success';
 
   const [email,    setEmail]    = useState('');
   const [password, setPassword] = useState('');
@@ -32,17 +43,10 @@ export default function LoginPage() {
     setLoading(false);
 
     if (result?.error) {
-      // In NextAuth v5, custom errors thrown in authorize can sometimes be extracted 
-      // from the URL or the error code depending on the config. 
-      // We check if the URL contains our specific string or fallback to generic.
-      const urlError = new URLSearchParams(window.location.search).get('error');
-      if (urlError === 'Veuillez vérifier votre email avant de vous connecter.' || result.error === 'Veuillez vérifier votre email avant de vous connecter.' || result.code === 'Veuillez vérifier votre email avant de vous connecter.') {
-        setError('Veuillez vérifier votre email avant de vous connecter.');
-      } else {
-        setError('Email ou mot de passe incorrect.');
-      }
+      setError((result.code && SIGN_IN_ERRORS[result.code]) || 'Email ou mot de passe incorrect.');
     } else {
       router.push(callbackUrl);
+      router.refresh();
     }
   };
 
@@ -159,9 +163,19 @@ export default function LoginPage() {
             Mot de passe oublié ?
           </Link>
 
+          {resetDone && !error && (
+            <div role="status" style={{
+              padding: '12px 16px', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.25)',
+              borderRadius: 10, marginBottom: 20, fontSize: '0.85rem', color: 'var(--primary)',
+            }}>
+              Mot de passe mis à jour. Vous pouvez vous connecter.
+            </div>
+          )}
+
           {/* Error */}
           {error && (
             <motion.div
+              role="alert"
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               style={{
@@ -186,7 +200,7 @@ export default function LoginPage() {
                   type="email"
                   className="input"
                   style={{ paddingLeft: 38 }}
-                  placeholder="eric@kinetic.fr"
+                  placeholder="vous@example.com"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   required

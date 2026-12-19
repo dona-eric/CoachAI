@@ -1,46 +1,53 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# KINETIC — frontend (Next.js)
 
-## Données fitness
+Interface web de KINETIC. Ce frontend ne contient **aucune logique métier ni accès à la base** :
+toutes les données passent par l'API FastAPI, développée sur la branche `backend`.
 
-La bibliothèque d'exercices utilise l'API publique [Wger](https://wger.de/api/v2/).
-Les exercices, muscles, équipements, descriptions et images sont chargés côté serveur
-avec un cache d'une heure. Le catalogue local de `lib/data/exercises.ts` reste disponible
-comme fallback si l'API Wger est temporairement indisponible.
+- Next.js 16 (App Router, Turbopack) et React 19
+- NextAuth v5 : session uniquement (cookie chiffré). Les comptes, mots de passe et jetons relèvent de l'API.
 
-Les données Wger sont publiées sous leurs licences respectives, principalement
-CC-BY-SA 4.0. L'attribution doit être conservée dans toute redistribution de ces données.
+## Démarrage
 
-## Getting Started
+1. Lancer l'API (voir le README de la branche `backend`), par défaut sur `http://localhost:8000`.
+2. Configurer le frontend :
 
-First, run the development server:
+   ```bash
+   cp .env.example .env.local   # puis remplir AUTH_SECRET et INTERNAL_API_SECRET
+   npm install
+   npm run dev                  # http://localhost:3000
+   ```
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+| Variable | Rôle |
+| --- | --- |
+| `API_URL` | URL de l'API, préfixe compris (`http://localhost:8000/api/v1`) |
+| `INTERNAL_API_SECRET` | Même valeur que côté API ; sert à la connexion Google/GitHub, côté serveur uniquement |
+| `AUTH_SECRET` | Chiffrement du cookie de session NextAuth |
+| `GOOGLE_ID` / `GOOGLE_SECRET`, `GITHUB_ID` / `GITHUB_SECRET` | Connexion OAuth (facultatif) |
+
+Vérifications : `npm run lint`, `npx tsc --noEmit` et `npm run build`.
+
+## Comment le frontend parle à l'API
+
+```text
+Navigateur ──► /api/v1/... (relais Next.js) ──► FastAPI   (Bearer ajouté depuis la session)
+Server Component ──► serverApi() ──────────────► FastAPI   (même jeton, côté serveur)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- **Composants client** : `api()` dans [lib/client-api.ts](lib/client-api.ts) appelle le relais
+  [app/api/v1/[...path]/route.ts](app/api/v1/[...path]/route.ts), qui transmet la requête à FastAPI avec le jeton
+  de l'utilisateur. Le relais refuse les routes réservées au serveur (`/auth/login`, `/auth/refresh`,
+  `/auth/oauth`, `/exercises/sync`).
+- **Server Components** : `serverApi()` et `getOnboardedProfile()` dans [lib/server-api.ts](lib/server-api.ts).
+  Sans session valide, ils redirigent vers `/auth/login` ; si l'onboarding n'est pas terminé, vers `/onboarding`.
+- **Authentification** ([auth.ts](auth.ts)) : la connexion par email appelle `POST /auth/login` ; Google et GitHub
+  passent par `POST /auth/oauth`. Le jeton d'accès est rafraîchi automatiquement (`POST /auth/refresh`).
+  [proxy.ts](proxy.ts) protège les pages ; seules `/`, `/auth/*`, `/conditions` et `/confidentialite` sont publiques.
+- **Types** : les réponses de l'API sont décrites dans [lib/types.ts](lib/types.ts). La documentation interactive de
+  l'API est servie sur `/api/v1/docs`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Données Wger
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Le catalogue d'exercices, les aliments et les trophées proviennent de l'API publique [Wger](https://wger.de/api/v2/),
+via le backend. Les images sont optimisées par `next/image` ; seul le domaine `wger.de` est autorisé
+([next.config.ts](next.config.ts)). Les données Wger sont publiées sous leurs licences respectives, principalement
+CC-BY-SA 4.0 : l'attribution doit être conservée dans toute redistribution.

@@ -4,6 +4,10 @@ import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronRight, ChevronLeft, Check } from 'lucide-react';
 import KineticBrand from '@/components/brand/KineticBrand';
+import { api, errorMessage } from '@/lib/client-api';
+import type { Goal, Level, ProfileUpdate } from '@/lib/types';
+
+type Option = { value: string; label: string; emoji: string; desc: string };
 
 const steps = [
   {
@@ -57,9 +61,10 @@ export default function OnboardingPage() {
   const [stepIdx,  setStepIdx]  = useState(0);
   const [dir,      setDir]      = useState(1);
   const [loading,  setLoading]  = useState(false);
+  const [error,    setError]    = useState('');
 
-  const [goal,      setGoal]      = useState('');
-  const [level,     setLevel]     = useState('');
+  const [goal,      setGoal]      = useState<Goal | ''>('');
+  const [level,     setLevel]     = useState<Level | ''>('');
   const [equipment, setEquipment] = useState<string[]>(['bodyweight']);
   const [age,       setAge]       = useState('');
   const [height,    setHeight]    = useState('');
@@ -90,26 +95,21 @@ export default function OnboardingPage() {
       return;
     }
     // Dernière étape → sauvegarder
+    if (!goal || !level) return;
     setLoading(true);
+    setError('');
     try {
-      const response = await fetch('/api/user/profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          goal, level, equipment,
-          age:    parseInt(age),
-          height: parseInt(height),
-          weight: parseFloat(weight),
-          onboardingDone: true,
-        }),
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => null);
-        throw new Error(data?.error ?? 'Impossible de sauvegarder votre profil.');
-      }
+      const update: ProfileUpdate = {
+        goal, level, equipment,
+        age:    parseInt(age, 10),
+        height: parseInt(height, 10),
+        weight: parseFloat(weight),
+        onboardingDone: true,
+      };
+      await api('/users/me/profile', { method: 'PATCH', body: update });
       router.push('/dashboard');
-    } catch (error) {
-      console.error('[ONBOARDING] Profile save failed:', error);
+    } catch (err) {
+      setError(errorMessage(err, 'Impossible de sauvegarder votre profil.'));
       setLoading(false);
     }
   };
@@ -120,7 +120,7 @@ export default function OnboardingPage() {
     setStepIdx(i => i - 1);
   };
 
-  const OptionCard = ({ opt, selected, onSelect }: { opt: any; selected: boolean; onSelect: () => void }) => (
+  const OptionCard = ({ opt, selected, onSelect }: { opt: Option; selected: boolean; onSelect: () => void }) => (
     <motion.button
       whileHover={{ scale: 1.02 }}
       whileTap={{ scale: 0.98 }}
@@ -194,8 +194,8 @@ export default function OnboardingPage() {
                       key={opt.value} opt={opt} selected={selected}
                       onSelect={() => {
                         if (current.multi) toggleEquipment(opt.value);
-                        else if (current.id === 'goal') setGoal(opt.value);
-                        else setLevel(opt.value);
+                        else if (current.id === 'goal') setGoal(opt.value as Goal);
+                        else setLevel(opt.value as Level);
                       }}
                     />
                   );
@@ -207,7 +207,7 @@ export default function OnboardingPage() {
             {current.fields && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 {[
-                  { label: 'Âge (années)',   value: age,    set: setAge,    type: 'number', placeholder: 'ex: 25', min: '10', max: '100' },
+                  { label: 'Âge (années)',   value: age,    set: setAge,    type: 'number', placeholder: 'ex: 25', min: '13', max: '100' },
                   { label: 'Taille (cm)',     value: height, set: setHeight, type: 'number', placeholder: 'ex: 175', min: '100', max: '250' },
                   { label: 'Poids actuel (kg)', value: weight, set: setWeight, type: 'number', placeholder: 'ex: 70', min: '30', max: '300', step: '0.1' },
                 ].map(({ label, value, set, type, placeholder, min, max, step }) => (
@@ -224,6 +224,12 @@ export default function OnboardingPage() {
             )}
           </motion.div>
         </AnimatePresence>
+
+        {error && (
+          <p role="alert" style={{ marginTop: 24, color: '#ef4444', fontSize: '0.85rem', textAlign: 'center' }}>
+            {error}
+          </p>
+        )}
 
         {/* Navigation */}
         <div style={{ display: 'flex', gap: 12, marginTop: 32 }}>

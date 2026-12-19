@@ -3,3 +3,4 @@
 .env
 setup/
 __pycache__/
+node_modules/

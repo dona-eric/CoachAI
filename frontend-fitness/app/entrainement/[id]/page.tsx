@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { ChevronLeft, Play, SkipForward, Check, X, Trophy, Flame, Clock } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
-import type { SetResult, UserTrainingPlan } from '@/lib/types';
+import { api } from '@/lib/client-api';
+import type { SetResult, UserProfile, UserTrainingPlan, WorkoutCreate } from '@/lib/types';
 
 type WorkoutDraft = {
   phase: 'session';
@@ -43,47 +44,49 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const [weightUsed, setWeightUsed] = useState('');
   const [setResults, setSetResults] = useState<Record<string, SetResult[]>>({});
   const [hasDraft, setHasDraft] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
   const draftKey = `kinetic-workout-draft:${resolvedParams.id}`;
 
   useEffect(() => {
-    fetch(`/api/training-plans/${resolvedParams.id}`)
-      .then(response => {
-        if (!response.ok) throw new Error('Plan introuvable');
-        return response.json() as Promise<UserTrainingPlan>;
+    // Reprend une séance interrompue, enregistrée localement, si elle correspond au plan chargé.
+    const restoreDraft = (loadedPlan: UserTrainingPlan) => {
+      const rawDraft = window.localStorage.getItem(draftKey);
+      if (!rawDraft) return;
+      const day = loadedPlan.weeklyPlan[todayIndex] ?? loadedPlan.weeklyPlan.find(item => !item.isRest);
+      const exerciseCount = day?.exercises.length ?? 0;
+      try {
+        const draft = JSON.parse(rawDraft) as WorkoutDraft;
+        if (draft.phase !== 'session' || !Number.isInteger(draft.exIndex) || draft.exIndex < 0 || draft.exIndex >= exerciseCount) {
+          window.localStorage.removeItem(draftKey);
+          return;
+        }
+        setExIndex(draft.exIndex);
+        setSetsDone(Math.max(0, draft.setsDone));
+        setRestMode(Boolean(draft.restMode));
+        setTimer(Math.max(0, draft.timer));
+        setRunning(Boolean(draft.running));
+        setStartTime(Number.isFinite(draft.startTime) ? draft.startTime : Date.now());
+        setRepsCompleted(draft.repsCompleted ?? '');
+        setWeightUsed(draft.weightUsed ?? '');
+        setSetResults(draft.setResults ?? {});
+        setPhase('session');
+        setHasDraft(true);
+      } catch (error) {
+        console.error('[WORKOUT] Invalid saved draft:', error);
+        window.localStorage.removeItem(draftKey);
+      }
+    };
+
+    api<UserTrainingPlan>(`/training-plans/${encodeURIComponent(resolvedParams.id)}`)
+      .then(loadedPlan => {
+        setPlan(loadedPlan);
+        restoreDraft(loadedPlan);
       })
-      .then(setPlan)
       .catch(error => console.error('[WORKOUT] Failed to load plan:', error))
       .finally(() => setLoading(false));
-  }, [resolvedParams.id]);
-
-  useEffect(() => {
-    if (!plan || typeof window === 'undefined') return;
-    const rawDraft = window.localStorage.getItem(draftKey);
-    if (!rawDraft) return;
-    try {
-      const draft = JSON.parse(rawDraft) as WorkoutDraft;
-      if (draft.phase !== 'session' || !Number.isInteger(draft.exIndex) || draft.exIndex < 0 || draft.exIndex >= allExercises.length) {
-        window.localStorage.removeItem(draftKey);
-        return;
-      }
-      setExIndex(draft.exIndex);
-      setSetsDone(Math.max(0, draft.setsDone));
-      setRestMode(Boolean(draft.restMode));
-      setTimer(Math.max(0, draft.timer));
-      setRunning(Boolean(draft.running));
-      setStartTime(Number.isFinite(draft.startTime) ? draft.startTime : Date.now());
-      setRepsCompleted(draft.repsCompleted ?? '');
-      setWeightUsed(draft.weightUsed ?? '');
-      setSetResults(draft.setResults ?? {});
-      setPhase('session');
-      setHasDraft(true);
-    } catch (error) {
-      console.error('[WORKOUT] Invalid saved draft:', error);
-      window.localStorage.removeItem(draftKey);
-    }
-  }, [plan, draftKey, allExercises.length]);
+  }, [resolvedParams.id, draftKey, todayIndex]);
 
   useEffect(() => {
     if (phase !== 'session' || !startTime || typeof window === 'undefined') return;
@@ -107,9 +110,9 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const restTime = currentEx?.rest ?? 60;
 
   useEffect(() => {
-    fetch('/api/user/profile').then(r => r.json()).then(data => {
-      if (data.weight) setWeight(data.weight);
-    });
+    api<UserProfile>('/users/me/profile')
+      .then(profile => { if (profile.weight) setWeight(profile.weight); })
+      .catch(error => console.error('[WORKOUT] Failed to load profile:', error));
   }, []);
 
   useEffect(() => {
@@ -135,7 +138,6 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
 
   const triggerConfetti = () => {
     const duration = 3000;
-    // eslint-disable-next-line react-hooks/purity
     const end = Date.now() + duration;
 
     const frame = () => {
@@ -169,7 +171,6 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
     if (next >= totalSets) {
       if (exIndex + 1 >= allExercises.length) {
         // Séance terminée
-        // eslint-disable-next-line react-hooks/purity
         const end = Date.now();
         const durationMin = Math.max(1, Math.round((end - (startTime || end)) / 60000));
         const cals = Math.round(6.0 * weight * (durationMin / 60)); // MET de 6.0 en moyenne
@@ -179,45 +180,47 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         setPhase('done');
         triggerConfetti();
 
-        // Sauvegarder en DB
-        fetch('/api/workouts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            date: new Date().toISOString().split('T')[0],
-            planId: plan.id,
-            planName: plan.name,
-            duration: durationMin,
-            calories: cals,
-            exercisesDone: allExercises.length,
-            totalSets: allExercises.reduce((acc, ex) => acc + ex.sets, 0),
-            mood: 4,
-            notes: "Séance complétée via mode direct.",
-            exerciseResults: allExercises.map(ex => {
-              const sets = ex.exerciseId === currentEx.exerciseId
-                ? nextSets
-                : (setResults[ex.exerciseId] ?? []);
-              const completed = sets.filter(set => set.completed && !set.skipped);
-              const trackedReps = completed.at(-1)?.repsCompleted;
-              const trackedWeight = completed.at(-1)?.weightUsed;
-              return {
-                exerciseId: ex.exerciseId,
-                exerciseName: ex.exerciseName,
-                plannedSets: ex.sets,
-                plannedReps: ex.reps,
-                setsCompleted: completed.length,
-                sets,
-                completed: completed.length === ex.sets,
-                ...(trackedReps !== undefined && Number.isFinite(trackedReps) && trackedReps > 0 ? { repsCompleted: trackedReps } : {}),
-                ...(trackedWeight !== undefined && Number.isFinite(trackedWeight) && trackedWeight >= 0 ? { weightUsed: trackedWeight } : {}),
-              };
-            }),
+        // Enregistrer la séance dans l'API
+        const workout: WorkoutCreate = {
+          date: new Date().toISOString().split('T')[0],
+          planId: plan.id,
+          planName: plan.name,
+          duration: durationMin,
+          calories: cals,
+          exercisesDone: allExercises.length,
+          totalSets: allExercises.reduce((acc, ex) => acc + ex.sets, 0),
+          mood: 4,
+          notes: 'Séance complétée via mode direct.',
+          exerciseResults: allExercises.map(ex => {
+            const sets = ex.exerciseId === currentEx.exerciseId
+              ? nextSets
+              : (setResults[ex.exerciseId] ?? []);
+            const completed = sets.filter(set => set.completed && !set.skipped);
+            const trackedReps = completed.at(-1)?.repsCompleted;
+            const trackedWeight = completed.at(-1)?.weightUsed;
+            return {
+              exerciseId: ex.exerciseId,
+              exerciseName: ex.exerciseName,
+              plannedSets: ex.sets,
+              plannedReps: ex.reps,
+              setsCompleted: completed.length,
+              sets,
+              completed: completed.length === ex.sets,
+              ...(trackedReps !== undefined && Number.isFinite(trackedReps) && trackedReps > 0 ? { repsCompleted: trackedReps } : {}),
+              ...(trackedWeight !== undefined && Number.isFinite(trackedWeight) && trackedWeight >= 0 ? { weightUsed: trackedWeight } : {}),
+            };
+          }),
+        };
+        setSaveError('');
+        api('/workouts', { method: 'POST', body: workout })
+          .then(() => {
+            window.localStorage.removeItem(draftKey);
+            setHasDraft(false);
           })
-        }).then(response => {
-          if (!response.ok) throw new Error(`Workout save failed with ${response.status}`);
-          if (typeof window !== 'undefined') window.localStorage.removeItem(draftKey);
-          setHasDraft(false);
-        }).catch(err => console.error("Failed to save workout", err));
+          .catch(error => {
+            console.error('[WORKOUT] Failed to save workout:', error);
+            setSaveError("La séance n'a pas pu être enregistrée. Votre progression reste sauvegardée sur cet appareil.");
+          });
 
       } else {
         setExIndex(i => i + 1);
@@ -313,9 +316,12 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         <div style={{ textAlign: 'center', padding: 40, maxWidth: 440 }}>
           <div style={{ fontSize: '5rem', marginBottom: 10 }}>🔥</div>
           <h1 style={{ fontSize: '2.5rem', fontWeight: 900, marginBottom: 12, letterSpacing: '-0.03em' }}>Séance terminée !</h1>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: 32, fontSize: '1.05rem', lineHeight: 1.6 }}>
-            Excellent travail. La séance a été enregistrée dans votre historique.
+          <p style={{ color: 'var(--text-secondary)', marginBottom: saveError ? 12 : 32, fontSize: '1.05rem', lineHeight: 1.6 }}>
+            {saveError ? 'Excellent travail !' : 'Excellent travail. La séance a été enregistrée dans votre historique.'}
           </p>
+          {saveError && (
+            <p role="alert" style={{ color: '#ef4444', marginBottom: 32, fontSize: '0.9rem' }}>{saveError}</p>
+          )}
 
           <div style={{ display: 'flex', gap: 20, justifyContent: 'center', marginBottom: 40 }}>
             <div style={{ background: 'var(--bg-elevated)', padding: '16px 24px', borderRadius: 16, border: '1px solid var(--border)' }}>

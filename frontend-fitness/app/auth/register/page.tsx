@@ -1,11 +1,11 @@
 'use client';
 import { useState } from 'react';
 import { signIn } from 'next-auth/react';
-import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
-import { Mail, Lock, User, Eye, EyeOff, AlertCircle, CheckCircle, ArrowRight } from 'lucide-react';
+import { Mail, Lock, User, Eye, EyeOff, AlertCircle, ArrowRight } from 'lucide-react';
 import KineticBrand from '@/components/brand/KineticBrand';
+import { api, errorMessage } from '@/lib/client-api';
 
 const passwordStrength = (pwd: string): { score: number; label: string; color: string } => {
   let score = 0;
@@ -24,8 +24,6 @@ const passwordStrength = (pwd: string): { score: number; label: string; color: s
 };
 
 export default function RegisterPage() {
-  const router = useRouter();
-
   const [name,     setName]     = useState('');
   const [email,    setEmail]    = useState('');
   const [password, setPassword] = useState('');
@@ -42,25 +40,11 @@ export default function RegisterPage() {
     setError('');
 
     try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, password }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data.error || 'Erreur lors de la création du compte.');
-        setLoading(false);
-        return;
-      }
-
-      setLoading(false);
+      await api('/auth/register', { method: 'POST', body: { name, email, password } });
       setStep('success');
-
-    } catch (err) {
-      setError('Erreur réseau. Veuillez réessayer.');
+    } catch (submitError) {
+      setError(errorMessage(submitError, 'Erreur lors de la création du compte.'));
+    } finally {
       setLoading(false);
     }
   };
@@ -252,7 +236,7 @@ export default function RegisterPage() {
 
           <div style={{ display: 'flex', alignItems: 'center', margin: '24px 0' }}>
             <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
-            <div style={{ padding: '0 12px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>ou s'inscrire avec</div>
+            <div style={{ padding: '0 12px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>ou s&apos;inscrire avec</div>
             <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
           </div>
 

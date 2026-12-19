@@ -1,8 +1,6 @@
-import { redirect } from 'next/navigation';
 import { TrendingUp, TrendingDown, Trophy, Activity, Flame, Dumbbell } from 'lucide-react';
-import { auth } from '@/auth';
-import { getDb } from '@/lib/mongodb';
-import type { ExerciseResult, SetResult } from '@/lib/types';
+import { serverApi } from '@/lib/server-api';
+import type { PerformanceData, WorkoutSession } from '@/lib/types';
 import ExerciseProgressExplorer from '@/components/performance/ExerciseProgressExplorer';
 
 // Simple SVG line chart
@@ -65,99 +63,25 @@ function BarChart({ data }: { data: { label: string; value: number; max: number 
   );
 }
 
-function completedSets(result: ExerciseResult): SetResult[] {
-  if (result.sets?.length) {
-    return result.sets.filter(set => set.completed && !set.skipped);
-  }
-  return [{
-    setNumber: 1,
-    completed: true,
-    repsCompleted: result.repsCompleted,
-    weightUsed: result.weightUsed,
-  }];
-}
+const HISTORY_LIMIT = 100;
 
 export default async function PerformancePage() {
-  const session = await auth();
-  if (!session?.user) redirect('/auth/login');
+  const [performance, sessionHistory] = await Promise.all([
+    serverApi<PerformanceData>('/workouts/performance'),
+    serverApi<WorkoutSession[]>(`/workouts?limit=${HISTORY_LIMIT}`),
+  ]);
+  const {
+    totalSessions, totalCalories, avgDuration, weightDelta,
+    exerciseProgress, personalRecords, muscleProgress,
+  } = performance;
 
-  const userId = session.user.id;
-  const db = await getDb();
-
-  // Fetch données
-  const sessionHistory = await db.collection("workoutSessions").find({ userId }).sort({ date: -1 }).toArray();
-  const personalRecords = await db.collection("personalRecords").find({ userId }).sort({ date: -1 }).toArray();
-  
-  let weightHistory = await db.collection("weightLogs").find({ userId }).sort({ date: 1 }).toArray();
-  const profile = await db.collection("userProfiles").findOne({ userId });
-  const activePlan = await db.collection("trainingPlans").findOne({ userId, status: "active" });
-  const muscleProgress = new Map<string, number>();
-  for (const day of activePlan?.weeklyPlan ?? []) {
-    for (const exercise of day.exercises) {
-      for (const muscle of exercise.muscles) muscleProgress.set(muscle, (muscleProgress.get(muscle) ?? 0) + 1);
-    }
-  }
-
-  // Calculs stats
-  const totalSessions = sessionHistory.length;
-  const totalCalories = sessionHistory.reduce((a, s) => a + (s.calories as number ?? 0), 0);
-  const avgDuration   = totalSessions > 0 ? Math.round(sessionHistory.reduce((a, s) => a + (s.duration as number ?? 0), 0) / totalSessions) : 0;
-  
-  const weightDelta = weightHistory.length >= 2 
-    ? (weightHistory[weightHistory.length - 1].weight as number ?? weightHistory[weightHistory.length - 1].value) - (weightHistory[0].weight as number ?? weightHistory[0].value) 
-    : 0;
-
-  const weeklyCalData = sessionHistory.slice(0, 7).map(s => ({
-    label: new Date(s.date as string).toLocaleDateString('fr-FR', { weekday: 'short' }),
-    value: s.calories as number,
+  const weeklyCalData = performance.recentCalories.map(session => ({
+    label: new Date(session.date).toLocaleDateString('fr-FR', { weekday: 'short' }),
+    value: session.calories,
     max: 400,
   }));
-
-  const exerciseMap = new Map<string, {
-    id: string;
-    name: string;
-    sessions: number;
-    totalSets: number;
-    totalReps: number;
-    totalVolume: number;
-    bestWeight: number;
-    latestVolume: number;
-    previousVolume: number;
-  }>();
-  for (const workout of sessionHistory) {
-    for (const rawResult of workout.exerciseResults ?? []) {
-      const result = rawResult as ExerciseResult;
-      const sets = completedSets(result);
-      const volume = sets.reduce((sum, set) => sum + (set.weightUsed ?? 0) * (set.repsCompleted ?? 0), 0);
-      const current = exerciseMap.get(result.exerciseId) ?? {
-        id: result.exerciseId,
-        name: result.exerciseName,
-        sessions: 0,
-        totalSets: 0,
-        totalReps: 0,
-        totalVolume: 0,
-        bestWeight: 0,
-        latestVolume: 0,
-        previousVolume: 0,
-      };
-      current.previousVolume = current.latestVolume;
-      current.latestVolume = volume;
-      current.sessions += 1;
-      current.totalSets += sets.length;
-      current.totalReps += sets.reduce((sum, set) => sum + (set.repsCompleted ?? 0), 0);
-      current.totalVolume += volume;
-      current.bestWeight = Math.max(current.bestWeight, ...sets.map(set => set.weightUsed ?? 0));
-      exerciseMap.set(result.exerciseId, current);
-    }
-  }
-  const exerciseProgress = [...exerciseMap.values()]
-    .sort((a, b) => b.totalVolume - a.totalVolume || b.sessions - a.sessions)
-    .slice(0, 12);
-
-  const chartData = weightHistory.map((w: any) => ({
-    date: w.date,
-    value: w.weight ?? w.value
-  }));
+  const chartData = performance.weightHistory;
+  const maxPlannedExercises = Math.max(1, ...muscleProgress.map(muscle => muscle.plannedExercises));
 
   return (
     <div>
@@ -171,7 +95,7 @@ export default async function PerformancePage() {
         <div className="grid-4" style={{ gap: 12, marginBottom: 24 }}>
           {[
             { label: 'Séances totales', value: totalSessions, unit: '', icon: Dumbbell, color: 'var(--primary)' },
-            { label: 'Calories brûlées', value: totalCalories.toLocaleString('fr'), unit: 'kcal', icon: Flame, color: '#ef4444' },
+            { label: 'Calories brûlées', value: totalCalories.toLocaleString('fr-FR'), unit: 'kcal', icon: Flame, color: '#ef4444' },
             { label: 'Durée moyenne', value: avgDuration, unit: 'min', icon: Activity, color: 'var(--blue)' },
             { label: 'Évolution poids', value: weightDelta.toFixed(1), unit: 'kg', icon: weightDelta <= 0 ? TrendingDown : TrendingUp, color: weightDelta <= 0 ? 'var(--primary)' : '#ef4444' },
           ].map(({ label, value, unit, icon: Icon, color }) => (
@@ -256,7 +180,7 @@ export default async function PerformancePage() {
                         <td style={{ padding: '12px 8px' }}>{exercise.totalReps || '—'}</td>
                         <td style={{ padding: '12px 8px' }}>{exercise.bestWeight > 0 ? `${exercise.bestWeight} kg` : 'Poids du corps'}</td>
                         <td style={{ padding: '12px 8px', textAlign: 'right', color: 'var(--primary)', fontWeight: 700 }}>
-                          {exercise.totalVolume > 0 ? `${Math.round(exercise.totalVolume).toLocaleString('fr')} kg` : '—'}
+                          {exercise.totalVolume > 0 ? `${Math.round(exercise.totalVolume).toLocaleString('fr-FR')} kg` : '—'}
                           <span style={{ display: 'block', color: delta >= 0 ? 'var(--primary)' : '#ef4444', fontSize: '0.7rem', fontWeight: 500 }}>
                             {delta > 0 ? `+${Math.round(delta)} cette séance` : delta < 0 ? `${Math.round(delta)} cette séance` : 'stable'}
                           </span>
@@ -281,8 +205,8 @@ export default async function PerformancePage() {
               <Trophy size={17} color="var(--gold)" /> Records personnels
             </h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {personalRecords.length > 0 ? personalRecords.map((pr: any) => (
-                <div key={pr.exerciseName} style={{
+              {personalRecords.length > 0 ? personalRecords.map(pr => (
+                <div key={pr._id} style={{
                   display: 'flex', alignItems: 'center', gap: 12,
                   padding: '12px 16px', background: 'var(--bg-elevated)', borderRadius: 10,
                 }}>
@@ -302,16 +226,16 @@ export default async function PerformancePage() {
 
           <div className="card" style={{ padding: 24 }}>
             <h2 style={{ fontWeight: 700, fontSize: '1rem', marginBottom: 16 }}>Muscles ciblés par le plan</h2>
-            {muscleProgress.size > 0 ? (
+            {muscleProgress.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {Array.from(muscleProgress.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([muscle, count]) => (
-                  <div key={muscle}>
+                {muscleProgress.map(({ name, plannedExercises }) => (
+                  <div key={name}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', marginBottom: 4 }}>
-                      <span style={{ textTransform: 'capitalize' }}>{muscle}</span>
-                      <span style={{ color: 'var(--text-muted)' }}>{count} exercices</span>
+                      <span style={{ textTransform: 'capitalize' }}>{name}</span>
+                      <span style={{ color: 'var(--text-muted)' }}>{plannedExercises} exercices</span>
                     </div>
                     <div className="progress-track" style={{ height: 7 }}>
-                      <div className="progress-fill" style={{ width: `${Math.min((count / Math.max(...muscleProgress.values())) * 100, 100)}%` }} />
+                      <div className="progress-fill" style={{ width: `${Math.min((plannedExercises / maxPlannedExercises) * 100, 100)}%` }} />
                     </div>
                   </div>
                 ))}
@@ -325,8 +249,8 @@ export default async function PerformancePage() {
           <div className="card" style={{ padding: 24 }}>
             <h2 style={{ fontWeight: 700, fontSize: '1rem', marginBottom: 16 }}>Historique des séances</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto' }}>
-              {sessionHistory.length > 0 ? sessionHistory.map((s: any) => (
-                <div key={s._id.toString()} style={{
+              {sessionHistory.length > 0 ? sessionHistory.map(s => (
+                <div key={s._id} style={{
                   display: 'flex', alignItems: 'center', gap: 10,
                   padding: '10px 14px', background: 'var(--bg-elevated)', borderRadius: 10,
                 }}>

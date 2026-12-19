@@ -2,8 +2,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
+import Image from 'next/image';
 import { Zap, Target, BookOpen, TrendingUp, Apple, Heart, ArrowRight, ChevronDown } from 'lucide-react';
 import KineticBrand from '@/components/brand/KineticBrand';
+import { api } from '@/lib/client-api';
+import type { Exercise } from '@/lib/types';
 
 const fadeUp = {
   hidden:  { opacity: 0, y: 30 },
@@ -19,14 +22,13 @@ const features = [
   { icon: Zap,       color: '#10b981', title: 'Avec ou sans équipement', desc: 'Votre programme s’adapte à ce que vous avez réellement à la maison ou en salle.' },
 ];
 
+type FeaturedExercise = Pick<Exercise, 'name' | 'muscles' | 'imageUrl'> & {
+  equipmentNames: string[];
+  videoUrls: string[];
+};
+
 export default function LandingPage() {
-  const [featuredExercise, setFeaturedExercise] = useState<{
-    name: string;
-    muscles: string[];
-    equipmentNames: string[];
-    imageUrl?: string;
-    videoUrls: string[];
-  } | null>(null);
+  const [featuredExercise, setFeaturedExercise] = useState<FeaturedExercise | null>(null);
   const [featuredStatus, setFeaturedStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const featuredSectionRef = useRef<HTMLElement>(null);
 
@@ -41,11 +43,10 @@ export default function LandingPage() {
       if (loaded) return;
       loaded = true;
       timeout = window.setTimeout(() => controller.abort(), 5000);
-      fetch('/api/exercises/featured', { signal: controller.signal })
-        .then(response => response.ok ? response.json() : null)
+      api<{ exercise: FeaturedExercise }>('/exercises/featured', { signal: controller.signal })
         .then(data => {
-          setFeaturedExercise(data?.exercise ?? null);
-          setFeaturedStatus(data?.exercise ? 'ready' : 'unavailable');
+          setFeaturedExercise(data.exercise);
+          setFeaturedStatus('ready');
         })
         .catch(() => {
           setFeaturedExercise(null);
@@ -193,11 +194,13 @@ export default function LandingPage() {
           </div>
           <div className="card" style={{ padding: 12, minHeight: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
             {featuredExercise?.videoUrls[0] ? (
-              <video controls playsInline preload="metadata" poster={featuredExercise.imageUrl} style={{ width: '100%', maxHeight: 360, borderRadius: 10, background: '#000' }}>
+              <video controls playsInline preload="metadata" poster={featuredExercise.imageUrl ?? undefined} style={{ width: '100%', maxHeight: 360, borderRadius: 10, background: '#000' }}>
                 <source src={featuredExercise.videoUrls[0]} />
               </video>
             ) : featuredExercise?.imageUrl ? (
-              <img src={featuredExercise.imageUrl} alt={featuredExercise.name} style={{ width: '100%', maxHeight: 360, objectFit: 'contain', borderRadius: 10 }} />
+              <div style={{ position: 'relative', width: '100%', height: 360 }}>
+                <Image src={featuredExercise.imageUrl} alt={featuredExercise.name} fill sizes="(max-width: 768px) 100vw, 50vw" style={{ objectFit: 'contain', borderRadius: 10 }} />
+              </div>
             ) : featuredStatus === 'loading' ? (
               <span style={{ color: 'var(--text-muted)' }}>Chargement de la démonstration...</span>
             ) : (

@@ -1,8 +1,10 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { Search, Filter, ChevronRight } from 'lucide-react';
-import type { Exercise } from '@/lib/data/exercises';
+import { api, errorMessage } from '@/lib/client-api';
+import type { Exercise } from '@/lib/types';
 
 const equipmentOpts = [
   { value: 'all',         label: 'Tout équipement' },
@@ -45,19 +47,19 @@ export default function ExercicesPage() {
   const [availableExercises, setAvailableExercises] = useState<Exercise[]>([]);
   const [source, setSource] = useState<'wger' | 'wger-cache'>('wger');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [equipment, setEquipment] = useState('all');
   const [category, setCategory] = useState('all');
   const [level, setLevel] = useState('all');
   const [search, setSearch] = useState('');
 
   useEffect(() => {
-    fetch('/api/exercises')
-      .then(response => response.json() as Promise<{ source: 'wger' | 'wger-cache'; exercises: Exercise[] }>)
+    api<{ source: 'wger' | 'wger-cache'; exercises: Exercise[] }>('/exercises')
       .then(data => {
         setAvailableExercises(data.exercises);
         setSource(data.source);
       })
-      .catch(error => console.error('[EXERCISES] Failed to load exercise catalogue:', error))
+      .catch(error => setLoadError(errorMessage(error, 'Le catalogue est momentanément indisponible.')))
       .finally(() => setLoading(false));
   }, []);
 
@@ -119,6 +121,10 @@ export default function ExercicesPage() {
           <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--text-muted)' }}>
             Chargement du catalogue Wger...
           </div>
+        ) : loadError ? (
+          <div role="alert" style={{ textAlign: 'center', padding: '60px 0', color: 'var(--text-muted)' }}>
+            {loadError}
+          </div>
         ) : filtered.length > 0 ? (
           <div className="grid-3" style={{ gap: 16 }}>
             {filtered.map(ex => (
@@ -130,7 +136,9 @@ export default function ExercicesPage() {
                     flexDirection: 'column', gap: 4,
                   }}>
                     {ex.imageUrl ? (
-                      <img src={ex.imageUrl} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+                        <Image src={ex.imageUrl} alt="" fill sizes="(max-width: 768px) 100vw, 33vw" style={{ objectFit: 'cover' }} />
+                      </div>
                     ) : <span style={{ fontSize: '2.5rem' }}>{ex.emoji}</span>}
                     <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>~{ex.kcalPerMin} kcal/min</div>
                   </div>

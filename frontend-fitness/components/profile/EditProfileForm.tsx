@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import type { UserProfile } from '@/lib/types';
+import { api, errorMessage } from '@/lib/client-api';
+import type { ProfileUpdate, UserProfile } from '@/lib/types';
 
 type ProfileValues = Pick<UserProfile, 'age' | 'height' | 'weight' | 'level' | 'goal' | 'equipment'> & {
   name: string;
@@ -27,6 +28,13 @@ const equipmentOptions = [
   { value: 'salle', label: '🏋️ Salle de sport' },
 ];
 
+/** Champ numérique vide → absent de la mise à jour, plutôt qu'un NaN envoyé à l'API. */
+function optionalNumber(value: number | string | undefined): number | undefined {
+  if (value === undefined || value === '') return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 export default function EditProfileForm({ initialValues }: { initialValues: ProfileValues }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -49,25 +57,20 @@ export default function EditProfileForm({ initialValues }: { initialValues: Prof
     setSaving(true);
     setError('');
     try {
-      const response = await fetch('/api/user/profile', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: values.name,
-          age: Number(values.age),
-          height: Number(values.height),
-          weight: Number(values.weight),
-          level: values.level,
-          goal: values.goal,
-          equipment: values.equipment,
-        }),
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(data?.error ?? 'Impossible de mettre à jour le profil.');
+      const payload: ProfileUpdate = {
+        name: values.name,
+        age: optionalNumber(values.age),
+        height: optionalNumber(values.height),
+        weight: optionalNumber(values.weight),
+        level: values.level,
+        goal: values.goal,
+        equipment: values.equipment,
+      };
+      await api('/users/me/profile', { method: 'PATCH', body: payload });
       setOpen(false);
       router.refresh();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Erreur de sauvegarde.');
+      setError(errorMessage(saveError, 'Impossible de mettre à jour le profil.'));
     } finally {
       setSaving(false);
     }

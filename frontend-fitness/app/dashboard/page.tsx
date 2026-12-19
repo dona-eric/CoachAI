@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { Flame, Dumbbell, Calendar, TrendingUp, ChevronRight, Zap} from 'lucide-react';
-import type { UserTrainingPlan } from '@/lib/types';
+import { api, ApiError } from '@/lib/client-api';
+import type { UserProfile, UserTrainingPlan, WorkoutSession, WorkoutStats } from '@/lib/types';
 
 const fadeUp = (delay = 0) => ({
   initial:  { opacity: 0, y: 20 },
@@ -21,7 +22,7 @@ function getGreeting() {
   return             { text: 'Bonsoir',           emoji: '🌆' };
 }
 
-function WeeklyHeatmap({ sessions }: { sessions: any[] }) {
+function WeeklyHeatmap({ sessions }: { sessions: WorkoutSession[] }) {
   const today = new Date();
   const days: { date: string; has: boolean }[] = [];
   for (let i = 55; i >= 0; i--) {
@@ -86,28 +87,32 @@ export default function DashboardPage() {
   const { data: session } = useSession();
   const { text: greeting, emoji } = getGreeting();
 
-  const [stats, setStats] = useState<any>(null);
-  const [profile, setProfile] = useState<any>(null);
+  const [stats, setStats] = useState<WorkoutStats | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [plans, setPlans] = useState<UserTrainingPlan[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/workouts/stats').then(res => res.json()),
-      fetch('/api/user/profile').then(res => res.json()),
-      fetch('/api/training-plans').then(res => res.json() as Promise<UserTrainingPlan[]>)
+      api<WorkoutStats>('/workouts/stats'),
+      api<UserProfile>('/users/me/profile'),
+      api<UserTrainingPlan[]>('/training-plans'),
     ]).then(([statsData, profileData, plansData]) => {
       // Vérifier si l'utilisateur a complété l'onboarding
-      if (profileData?.error || !profileData?.onboardingDone) {
+      if (!profileData.onboardingDone) {
         router.push('/onboarding');
-      } else {
-        setStats(statsData);
-        setProfile(profileData);
-        setPlans(plansData);
-        setLoading(false);
+        return;
       }
-    }).catch(err => {
-      console.error(err);
+      setStats(statsData);
+      setProfile(profileData);
+      setPlans(plansData);
+      setLoading(false);
+    }).catch(error => {
+      if (error instanceof ApiError && error.status === 404) {
+        router.push('/onboarding');
+        return;
+      }
+      console.error('[DASHBOARD]', error);
       setLoading(false);
     });
   }, [router]);

@@ -1,12 +1,23 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
-import { getWgerExerciseBySlug } from '@/lib/wger';
+import Image from 'next/image';
 import { ChevronLeft, CheckCircle, AlertTriangle, Shuffle, Flame, Video } from 'lucide-react';
+import { ApiError } from '@/lib/api-error';
+import { serverApi } from '@/lib/server-api';
+import type { Exercise } from '@/lib/types';
 
-export default async function ExerciceDetailPage({ params }: { params: Promise<{ slug: string }> }) {
-  const resolvedParams = await params;
-  const ex = await getWgerExerciseBySlug(resolvedParams.slug);
-  if (!ex) return notFound();
+async function loadExercise(slug: string): Promise<Exercise> {
+  try {
+    return await serverApi<Exercise>(`/exercises/${encodeURIComponent(slug)}`);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) notFound();
+    throw error;
+  }
+}
+
+export default async function ExerciceDetailPage({ params }: PageProps<'/exercices/[slug]'>) {
+  const { slug } = await params;
+  const ex = await loadExercise(slug);
 
   const levelLabel: Record<string, string> = { debutant: 'Débutant', intermediaire: 'Intermédiaire', avance: 'Avancé' };
   const levelColor: Record<string, string> = { debutant: 'badge-green', intermediaire: 'badge-gold', avance: 'badge-red' };
@@ -30,7 +41,7 @@ export default async function ExerciceDetailPage({ params }: { params: Promise<{
             overflow: 'hidden',
           }}>
             {ex.imageUrl
-              ? <img src={ex.imageUrl} alt={ex.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              ? <Image src={ex.imageUrl} alt={ex.name} width={80} height={80} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               : ex.emoji}
           </div>
           <div>
@@ -72,7 +83,9 @@ export default async function ExerciceDetailPage({ params }: { params: Promise<{
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             {ex.imageUrl && (
               <div className="card" style={{ padding: 12 }}>
-                <img src={ex.imageUrl} alt={`Illustration de ${ex.name}`} style={{ width: '100%', maxHeight: 360, objectFit: 'contain', borderRadius: 10 }} />
+                <div style={{ position: 'relative', width: '100%', height: 360 }}>
+                  <Image src={ex.imageUrl} alt={`Illustration de ${ex.name}`} fill sizes="(max-width: 768px) 100vw, 50vw" style={{ objectFit: 'contain', borderRadius: 10 }} />
+                </div>
               </div>
             )}
 
