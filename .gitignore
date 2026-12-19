@@ -1,6 +1,15 @@
-.streamlit/secrets.toml
-env/
+# Secrets
 .env
+*.env
+!.env.example
+
+# Python
 __pycache__/
 *.pyc
 .venv/
+env/
+.pytest_cache/
+.ruff_cache/
+
+# Logs
+*.log
